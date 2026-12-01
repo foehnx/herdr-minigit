@@ -53,5 +53,6 @@ export const KEYS = {
     ["h / l / tab", "previous / next panel"], ["1-4", "go to panel"], ["J / K", "scroll the diff"],
     ["f", "fetch"], ["p", "pull"], ["P", "push"], ["m", "rebase/merge: continue, skip, abort"],
     ["ctrl-p", "patch menu"], ["R", "refresh"], ["?", "keys"], ["q", "close (pinned: back to the terminal)"], ["ctrl-b shift-g", "pin / unpin the sidebar"],
+    ["drag in the diff", "select text (double: word, triple: line)"], ["ctrl-c / cmd-c", "copy the selected text"],
   ],
 };

@@ -813,7 +813,9 @@ export default class Minigit extends View {
     const modal = { kind: multiline ? "text" : "prompt", title, state, onSubmit, focusAt: Date.now() + 50, ...extra };
     const submit = (cx) => { if (this.modal !== modal) return; const v = state.value(); this.closeModal(); onSubmit(v, cx); };
     modal.submit = submit;
-    if (!multiline) state.on("submit", (_e, cx) => { submit(cx); cx.notify(); });
+    // A textarea binds secondary-enter (ctrl-enter on Linux/Windows, cmd-enter on macOS) itself,
+    // so that chord never reaches onKey there: it arrives as a submit with `secondary`.
+    state.on("submit", (e, cx) => { if (multiline && !e?.secondary) return; submit(cx); cx.notify(); });
     this.modal = modal;
     state.focus();
   }
@@ -898,6 +900,10 @@ export default class Minigit extends View {
   onKey(e, cx) {
     const k = this.keyName(e);
     if (this.modal) { if (this.modalKey(k, cx)) { cx.stop_propagation(); cx.notify(); } return; }
+    if (this.tselRange()) {
+      if (k === "cmd-c" || k === "ctrl-c" || k === "ctrl-shift-c") { this.tselCopy(cx); cx.stop_propagation(); cx.notify(); return; }
+      if (k === "escape") { this.tsel = null; cx.stop_propagation(); cx.notify(); return; }
+    }
     if (!this.repo) return;
     const handled = this.contextKey(k, cx) || this.globalKey(k, cx);
     if (handled !== false) { cx.stop_propagation(); this.updateMain(cx); cx.notify(); }
@@ -2093,15 +2099,31 @@ export default class Minigit extends View {
         .when(this.state?.kind === "rebase", (e) => e.child(div().text_color(t.dim).truncate().child("rebase: ours = the branch you're rebasing onto, theirs = your commit")))
         : div().truncate().text_color(t.muted).child(this.main.title + (this.hunkMode ? "  · hunk" : this.anchor !== null ? "  · range" : ""));
     const numW = Math.ceil(size * 0.62 * 4) + 4;
+    // Mouse text selection: tied to the rows it was made on, gone when they change.
+    const src = rows === this.main.rows ? rows : this.errorFull;
+    if (this.tsel && this.tsel.src !== src) { this.tsel = null; this.tselDrag = false; }
+    const span = this.tselRange();
+    this.tselGeom = { rows, src, h, numW, cw: this.cellW ?? size * 0.6 };
     return v_flex().id("main").when(wide, (e) => e.flex_1().h_full()).when(!wide, (e) => e.w_full().flex_basis(0).flex_grow(1)).min_w(0).min_h(0).rounded(6).border_1()
       .border_color(this.mode ? t.accent : t.border).bg(t.background).overflow_hidden()
       .child(h_flex().h(22).flex_none().px(8).items_center().border_b(1).border_color(t.border).bg(t.surface).text_size(11.5).child(title))
-      .child(div().flex_1().min_h(0).relative().font_family(this.mono()).text_size(size)
+      .child(div().id("main-text").flex_1().min_h(0).relative().font_family(this.mono()).text_size(size).cursor_text()
+        .on_mouse_down("left", (e, cx) => { if (e.local_position) { this.tselDown(e); cx.notify(); } })
+        .on_window_mouse_move((e, cx) => {
+          if (!this.tselDrag) return;
+          if (e.pressed_button !== "left") { this.tselUp(cx); cx.notify(); return; }
+          this.tselMove(e.local_position); cx.notify();
+        })
+        .on_window_mouse_up("left", (_e, cx) => { if (this.tselDrag) { this.tselUp(cx); cx.notify(); } })
+        // One monospace cell, measured: where a click lands in the text.
+        .child(div().absolute().top(0).left(0).invisible().whitespace_nowrap().child("0".repeat(64))
+          .on_size_change((s) => { this.cellW = s.width / 64 / (settings().zoom ?? 1); }))
         .child(v_virtual_list("main-rows", rows.length, h, (i) => String(i), (range) => {
           const out = [];
-          for (let i = range.start; i < range.end; i++) out.push(this.mainRow(rows[i], i, t, h, numW, sel.has(i), i === cur));
+          for (let i = range.start; i < range.end; i++) out.push(this.mainRow(rows[i], i, t, h, numW, sel.has(i), i === cur, this.tselSpan(span, i)));
           return out;
         }).size_full().track_scroll(this.mainScroll).on_item_click((key, cx) => {
+          if (this.tselRange()) return; // finishing a text selection, not a click
           const i = +key;
           if (this.mode && rows[i]?.key) { this.lineCursor = i; cx.notify(); }
           else if (!this.mode && this.panel === "files" && rows[i]?.kind !== "s") { this.filesKey("enter", cx); cx.notify(); }
@@ -2109,7 +2131,90 @@ export default class Minigit extends View {
         .child(Scrollbar.vertical("main-rows").absolute().inset_0()));
   }
 
-  mainRow(r, i, t, h, numW, selected, cursor) {
+  // ---------- preview text selection ----------
+
+  // Where the row's text starts, in px from the list's left edge (see mainRow).
+  textX(r, numW) { return 3 + (this.hasGutter(r) ? 2 * numW + 18 : 0) + (r.old !== undefined || r.nu !== undefined ? 0 : 6); }
+  hasGutter(r) { return r.old !== undefined || r.nu !== undefined || ["+", "-", " ", "co", "ct", "bs", "x"].includes(r.kind); }
+
+  // A local position in the preview (window px) to {r, c}: row and UTF-16 column.
+  tselPoint(local) {
+    const g = this.tselGeom;
+    if (!g?.rows.length) return null;
+    const z = settings().zoom ?? 1, x = local.x / z, y = local.y / z + this.mainScroll.offset().y;
+    if (y < 0) return { r: 0, c: 0 };
+    const r = Math.floor(y / g.h);
+    if (r >= g.rows.length) return { r: g.rows.length - 1, c: (g.rows.at(-1).text ?? "").length };
+    const len = (g.rows[r].text ?? "").length;
+    return { r, c: Math.max(0, Math.min(len, Math.round((x - this.textX(g.rows[r], g.numW)) / g.cw))) };
+  }
+
+  tselDown(e) {
+    const p = this.tselPoint(e.local_position);
+    if (!p) { this.tsel = null; return; }
+    const text = this.tselGeom.rows[p.r].text ?? "";
+    let a = p, b = p;
+    if (e.click_count === 2) { // a word
+      const w = /[\w.\/-]/;
+      let s = p.c, en = p.c;
+      while (s > 0 && w.test(text[s - 1])) s--;
+      while (en < text.length && w.test(text[en])) en++;
+      a = { r: p.r, c: s }; b = { r: p.r, c: en };
+    } else if (e.click_count >= 3) { a = { r: p.r, c: 0 }; b = { r: p.r, c: text.length }; }
+    else if (e.modifiers?.shift && this.tsel) a = this.tsel.a;
+    this.tsel = { src: this.tselGeom.src, a, b };
+    this.tselDrag = e.click_count < 2;
+  }
+
+  tselMove(local) {
+    if (!this.tsel || !local) return;
+    const p = this.tselPoint(local);
+    if (!p) return;
+    this.tsel.b = p;
+    // Past the top or bottom edge: follow the pointer.
+    const vh = this.mainScroll.viewport_size().height, y = local.y / (settings().zoom ?? 1);
+    if (y < 0 || y > vh) this.mainScroll.scroll_to_item(p.r);
+  }
+
+  tselUp(cx) {
+    this.tselDrag = false;
+    if (settings().copy_on_select !== false) this.tselCopy(cx, true);
+  }
+
+  // The selection, start before end; null when nothing is selected.
+  tselRange() {
+    const s = this.tsel;
+    if (!s) return null;
+    const [a, b] = s.a.r < s.b.r || (s.a.r === s.b.r && s.a.c <= s.b.c) ? [s.a, s.b] : [s.b, s.a];
+    return a.r === b.r && a.c === b.c ? null : { a, b };
+  }
+
+  // Columns [from, to) of row i inside the selection (to = Infinity: through the line end).
+  tselSpan(span, i) {
+    if (!span || i < span.a.r || i > span.b.r) return null;
+    return [i === span.a.r ? span.a.c : 0, i === span.b.r ? span.b.c : Infinity];
+  }
+
+  tselText() {
+    const span = this.tselRange(), rows = this.tselGeom?.rows;
+    if (!span || !rows) return "";
+    const out = [];
+    for (let i = span.a.r; i <= span.b.r; i++) {
+      const [from, to] = this.tselSpan(span, i);
+      out.push((rows[i]?.text ?? "").slice(from, to === Infinity ? undefined : to));
+    }
+    return out.join("\n");
+  }
+
+  tselCopy(cx, quiet = false) {
+    const text = this.tselText();
+    if (!text) return false;
+    cx.write_to_clipboard(text);
+    if (!quiet) this.say("Copied");
+    return true;
+  }
+
+  mainRow(r, i, t, h, numW, selected, cursor, span) {
     let bg = null, fg = t.foreground;
     if (r.kind === "+") { bg = t.ansi2 + "1c"; fg = t.foreground; }
     else if (r.kind === "-") { bg = t.ansi1 + "1c"; }
@@ -2124,13 +2229,21 @@ export default class Minigit extends View {
     if (selected) bg = t.selection;
     const mark = this.inPatch(r.key);
     const numbers = r.old !== undefined || r.nu !== undefined;
+    const text = r.text || "";
+    const body = span
+      ? h_flex().flex_1().min_w(0).overflow_hidden().pl(numbers ? 0 : 6).text_color(fg).when(r.kind === "h" || r.kind === "s", (e) => e.font_semibold())
+        .child(div().flex_none().child(text.slice(0, span[0])))
+        // Past the line end: one more cell, standing for the newline.
+        .child(div().flex_none().bg(selected ? t.accent + "55" : t.selection).child(span[1] === Infinity ? text.slice(span[0]) + " " : text.slice(span[0], span[1])))
+        .when(span[1] !== Infinity, (e) => e.child(div().flex_1().min_w(0).truncate().child(text.slice(span[1]))))
+      : div().flex_1().min_w(0).pl(numbers ? 0 : 6).truncate().text_color(fg).when(r.kind === "h" || r.kind === "s", (e) => e.font_semibold()).child(text || " ");
     return h_flex().h(h).w_full().flex_none().whitespace_nowrap().when(!!bg, (e) => e.bg(bg))
       .child(div().w(3).h_full().flex_none().when(cursor, (e) => e.bg(t.accent)).when(!cursor && mark, (e) => e.bg(t.ansi5)))
-      .when(numbers || ["+", "-", " ", "co", "ct", "bs", "x"].includes(r.kind), (e) => e
+      .when(this.hasGutter(r), (e) => e
         .child(div().w(numW).flex_none().text_right().text_color(mark ? t.ansi2 : t.dim).child(mark ? "✓" : r.old !== undefined ? String(r.old) : ""))
         .child(div().w(numW).flex_none().text_right().text_color(t.dim).child(r.nu !== undefined ? String(r.nu) : ""))
         .child(div().w(18).flex_none().text_center().text_color(r.kind === "+" ? t.ansi2 : r.kind === "-" ? t.ansi1 : r.kind === "co" ? t.ansi4 : r.kind === "ct" ? t.ansi5 : t.dim).child({ "+": "+", "-": "-", co: "‹", ct: "›" }[r.kind] ?? "")))
-      .child(div().flex_1().min_w(0).pl(numbers ? 0 : 6).truncate().text_color(fg).when(r.kind === "h" || r.kind === "s", (e) => e.font_semibold()).child(r.text || " "));
+      .child(body);
   }
 
   modalLayer(t) {

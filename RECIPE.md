@@ -69,6 +69,12 @@ diff text size is the terminal font size minus 1, clamped to 10–16px.
     "ours" lines are ansi4-washed with `‹` and "theirs" ansi5-washed with `›`,
     and the title says which side is which during a rebase. The border turns
     `accent` while a line mode (stage / patch / conflict) has the keyboard.
+    Text in it is selectable with the mouse: drag (shift-click extends,
+    double-click a word, triple-click a line), painted with `selection`
+    (`accent` 55-alpha over selected lines). Columns come from a measured
+    monospace cell. `ctrl-c`/`cmd-c`/`ctrl-shift-c` copy, `escape` clears,
+    and releasing copies when Herdr's `copy_on_select` is on. A drag that
+    selects text does not also open the clicked row.
 - **Footer** (24px, `chrome`, 11px). It shows the key hints for the current
   context, or a transient message colored by level (error ansi1, warning
   `blocked`, success ansi2), and `? keys` on the right.

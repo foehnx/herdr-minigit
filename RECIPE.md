@@ -81,6 +81,15 @@ diff text size is the terminal font size minus 1, clamped to 10–16px.
 - **Modals** (prompt, confirm, menu, multi-line commit message): a centered
   `popover` box with 10px corners and `shadow_lg`, 480px wide (620px for
   text) and `esc` at the top right.
+- **Commit message box.** No soft wrap: long lines scroll sideways. A `wrap`
+  field left of the buttons sets the hard-wrap width (default 72, empty or 0
+  turns it off, remembered in `shared("minigit.wrapWidth")`). `wrap.js` wraps
+  whole words, and only whitespace separates words, so a link is never split. Typing reflows a
+  paragraph once a line runs past the width, deleting pulls the following words
+  up, changing the width reflows every paragraph, and saving reflows any line
+  still too long. The summary line, blank and `#` lines, indented code, and
+  trailer groups (`Signed-off-by: …`) stay as they are. List items (`- `, `1. `)
+  wrap with a hanging indent.
 
 ## How it behaves
 

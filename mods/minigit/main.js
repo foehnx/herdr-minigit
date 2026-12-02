@@ -5,6 +5,7 @@ import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandl
 import { appHome, layout, spaces, panes, focused, theme, settings, props, run, window, checking, nextCommand, watchFolder, closeOverlay, readTextFile, shared, setShared } from "herdr";
 import * as G from "./git.js";
 import { KEYS } from "./keys.js";
+import { reflow } from "./wrap.js";
 
 const DOCK_ID = "minigit-dock";
 const PANELS = ["files", "branches", "commits", "stash"];
@@ -798,6 +799,7 @@ export default class Minigit extends View {
   releaseModal() {
     this.modalToken++;
     this.modal?.state?.release();
+    this.modal?.wrap?.release();
     this.modal = null;
   }
 
@@ -809,15 +811,65 @@ export default class Minigit extends View {
   prompt(title, value, onSubmit, multiline = false, extra = {}) {
     this.releaseModal();
     const state = multiline ? TextareaState.new({ value, rows: 8 }) : InputState.new({ value });
-    if (multiline) state.set_soft_wrap(true);
     const modal = { kind: multiline ? "text" : "prompt", title, state, onSubmit, focusAt: Date.now() + 50, ...extra };
-    const submit = (cx) => { if (this.modal !== modal) return; const v = state.value(); this.closeModal(); onSubmit(v, cx); };
+    if (multiline) this.setupWrap(modal);
+    const submit = (cx) => {
+      if (this.modal !== modal) return;
+      modal.commitWrap?.(null);
+      const v = multiline ? reflow(state.value(), this.wrapWidth()).text : state.value();
+      this.closeModal(); onSubmit(v, cx);
+    };
     modal.submit = submit;
     // A textarea binds secondary-enter (ctrl-enter on Linux/Windows, cmd-enter on macOS) itself,
     // so that chord never reaches onKey there: it arrives as a submit with `secondary`.
     state.on("submit", (e, cx) => { if (multiline && !e?.secondary) return; submit(cx); cx.notify(); });
     this.modal = modal;
     state.focus();
+  }
+
+  // Commit message width: 0 = no wrapping. Kept across sessions.
+  wrapWidth() { const w = shared("minigit.wrapWidth"); return Number.isInteger(w) && w >= 0 ? w : 72; }
+
+  // The message textarea scrolls sideways; text is hard-wrapped at the width in the footer field.
+  // Typing reflows a paragraph once a line runs past the width, and deleting pulls the following
+  // words up; changing the width reflows every paragraph. The summary line is never wrapped.
+  setupWrap(modal) {
+    const state = modal.state;
+    state.set_soft_wrap(false);
+    let last = state.value(), busy = false;
+    const apply = (mode, touch) => {
+      const v = state.value(), sel = state.selected_range();
+      if (sel.start !== sel.end) { last = v; return; }
+      const r = reflow(v, this.wrapWidth(), { mode, cursor: sel.end, touch });
+      last = r.text;
+      if (r.text === v) return;
+      busy = true;
+      try { state.set_value(r.text); state.set_selected_range({ start: r.cursor, end: r.cursor }); } finally { busy = false; }
+    };
+    state.on("change", (_e, cx) => {
+      if (busy) return;
+      const v = state.value();
+      if (v === last) return;
+      apply("auto", v.length < last.length);
+      cx.notify();
+    });
+    const wrap = InputState.new({ value: String(this.wrapWidth()), placeholder: "off" });
+    let applied = this.wrapWidth();
+    const commit = (cx) => {
+      if (this.modal !== modal) return;
+      const n = parseInt(wrap.value().trim() || "0", 10);
+      const w = Number.isFinite(n) && n > 0 ? Math.min(n, 1000) : 0;
+      if (wrap.value() !== String(w || "")) wrap.set_value(w ? String(w) : "");
+      if (w === applied) return;
+      applied = w;
+      setShared("minigit.wrapWidth", w);
+      apply("all", false);
+      cx?.notify();
+    };
+    wrap.on("blur", (_e, cx) => commit(cx));
+    wrap.on("submit", (_e, cx) => { commit(cx); state.focus(); cx.notify(); });
+    modal.wrap = wrap;
+    modal.commitWrap = commit;
   }
 
   confirm(title, body, onYes) { this.releaseModal(); this.modal = { kind: "confirm", title, body, onYes }; this.handle.focus(); }
@@ -2277,8 +2329,10 @@ export default class Minigit extends View {
       content = [Input.new(m.state).h(34).px(10).rounded(8).border_1().border_color(t.accent).bg(t.background).text_size(13),
       h_flex().justify_end().gap(8).child(button("mg-cancel", "Cancel", false, () => this.closeModal())).child(button("mg-ok", "OK", true, (cx) => m.submit(cx)))];
     } else if (m.kind === "text") {
-      content = [div().h(200).rounded(8).border_1().border_color(t.accent).bg(t.background).p(8).font_family(this.mono()).text_size(13).child(Textarea.new(m.state).size_full()),
+      content = [div().h(200).rounded(8).border_1().border_color(t.accent).bg(t.background).p(8).overflow_hidden().font_family(this.mono()).text_size(13).child(Textarea.new(m.state).size_full()),
       h_flex().gap(8).items_center().child(div().flex_1().text_size(11).text_color(t.dim).child(`ctrl-enter ${(m.submitLabel ?? "save").toLowerCase()}${m.editor ? " · ctrl-o open in editor" : ""} · first line is the summary`))
+        .child(h_flex().gap(6).items_center().flex_none().text_size(11).text_color(t.dim).child("wrap")
+          .child(Input.new(m.wrap).w(52).h(28).px(6).rounded(7).border_1().border_color(t.input).bg(t.background).font_family(this.mono()).text_size(12)))
         .when(!!m.editor, (e) => e.child(button("mg-editor", "Open in editor", false, (cx) => { const v = m.state.value(); this.closeModal(); m.editor(v, cx); })))
         .child(button("mg-cancel", "Cancel", false, () => this.closeModal())).child(button("mg-ok", m.submitLabel ?? "Save", true, (cx) => m.submit(cx)))];
     } else if (m.kind === "confirm") {

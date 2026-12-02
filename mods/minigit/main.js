@@ -1466,23 +1466,50 @@ export default class Minigit extends View {
   push(cx) {
     const st = this.status;
     if (!st?.head) return this.say("Not on a branch", "warning");
-    this.act(cx, "Pushing", async (_cx, repo) => {
-      let args = ["push"];
+    const force = this.forcePush();
+    this.act(cx, force ? "Force pushing" : "Pushing", async (_cx, repo) => {
+      let args = force ? ["push", "--force-with-lease"] : ["push"];
       if (!st.upstream) {
         const remotes = (await repo.read(["remote"])).split("\n").filter(Boolean);
         if (!remotes.length) throw new Error("No remote to push to");
         const remote = remotes.includes("origin") ? "origin" : remotes[0];
-        args = ["push", "-u", "--", remote, `refs/heads/${st.head}`];
+        args = [...args, "-u", "--", remote, `refs/heads/${st.head}`];
       }
       const r = await repo.run(args, { timeout: 300000 });
-      if (r.code === 0) return "Pushed";
-      if (/rejected|non-fast-forward|fetch first|stale info/.test(r.stderr)) {
+      if (r.code === 0) return force ? "Pushed (force with lease)" : "Pushed";
+      if (!force && /rejected|non-fast-forward|fetch first|stale info/.test(r.stderr)) {
         const forceArgs = ["push", "--force-with-lease", ...args.slice(1)];
         if (!this.closed && repo === this.repo) this.confirm("Push rejected", "The remote has commits you don't. Force push with lease (overwrites them)?", (cx) => this.git(cx, "Force pushing", forceArgs, { timeout: 300000 }));
         return;
       }
       throw new G.GitError(r, args);
     });
+  }
+
+  // Push with --force-with-lease every time (the Branches title checkbox). Kept across sessions.
+  forcePush() { return shared("minigit.forcePush") === true; }
+
+  // Branches title: [force checkbox] then pull + push for the checked-out branch,
+  // or fetch + fast-forward for another one.
+  branchActions(t) {
+    const b = this.sel("branches"), local = this.branchTab === "local";
+    const chip = (id, label, onClick) => h_flex().id(id).h(16).px(6).flex_none().items_center().rounded(4).text_size(10.5)
+      .bg(t.raised).border_1().border_color(t.input).text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { if (this.repo) onClick(cx); this.updateMain(cx); cx.notify(); }).child(label);
+    const force = this.forcePush();
+    const box = h_flex().id("br-force").h(16).gap(4).flex_none().items_center().text_size(10.5).cursor_pointer()
+      .text_color(force ? t.ansi1 : t.dim).hover((s) => s.text_color(t.foreground))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { setShared("minigit.forcePush", !force); this.say(!force ? "Push uses --force-with-lease" : "Push is a plain push"); cx.notify(); })
+      .child(div().w(11).h(11).rounded(2).border_1().border_color(force ? t.ansi1 : t.input).bg(force ? t.ansi1 : t.background)
+        .flex().items_center().justify_center().text_size(9).text_color(t.background).child(force ? "✓" : ""))
+      .child("force");
+    const current = !b || (local && b.head);
+    const actions = current
+      ? [chip("br-pull", "Pull", (cx) => this.globalKey("p", cx)), chip("br-push", force ? "Force push" : "Push", (cx) => this.push(cx))]
+      : [chip("br-ff", local ? "Fetch & FF" : "Fetch", (cx) => this.branchesKey("f", cx))];
+    return [box, ...actions];
   }
 
   // ---------- commits ----------
@@ -2051,7 +2078,8 @@ export default class Minigit extends View {
       .cursor_pointer().on_mouse_down("left", (_e, cx) => { this.panel = name; if (this.mode) this.exitMode(cx); this.updateMain(cx); cx.notify(); })
       .child(h_flex().h(22).flex_none().px(8).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().font_semibold().text_color(active ? t.accent : t.foreground).child(title))
-        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(extra)))
+        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(extra))
+        .when(name === "branches", (e) => e.children(this.branchActions(t))))
       .child(div().flex_1().min_h(0).relative()
         .child(v_flex().id(`list-${listId}`).absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll[listId]).py(2).children(rows))
         .child(Scrollbar.vertical(`list-${listId}`).absolute().inset_0()));

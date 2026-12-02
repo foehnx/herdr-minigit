@@ -120,6 +120,10 @@ diff text size is the terminal font size minus 1, clamped to 10–16px.
   - Branches: check out, rebase onto, new, rename, delete local or remote, set upstream,
     `f` fetches and fast-forwards the selected local branch from its upstream,
     `enter` browses a branch's commits.
+    The Branches title bar, right-aligned: a `force` checkbox (every push uses
+    `--force-with-lease`, remembered in `shared("minigit.forcePush")`), then
+    *Pull* / *Push* when the checked-out branch is selected, or *Fetch & FF*
+    for another branch (*Fetch* on the remotes tab).
   - Commits: reword, drop, edit, squash/fixup into below, amend staged into
     the commit, change author, `ctrl-j/k` move, `i` interactive rebase plan,
     `o` copy hash, new branch here, detached checkout.

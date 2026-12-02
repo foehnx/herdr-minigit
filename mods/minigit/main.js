@@ -1379,6 +1379,23 @@ export default class Minigit extends View {
         this.deleteRemote(b.upstreamRemote, b.upstreamBranch);
         return true;
       }
+      case "f": {
+        // Fetch, then fast-forward the selected local branch from its upstream (remote tab: plain fetch).
+        const ff = local && b && b.upstreamRef && !b.gone ? b : null;
+        this.act(cx, ff ? `Fetching and fast-forwarding ${ff.name}` : "Fetching", async (_cx, repo) => {
+          await repo.ok(["fetch", "--all", "--prune"], { timeout: 300000 });
+          if (!ff) return local && b ? `Fetched (${b.name} has no upstream to fast-forward from)` : "Fetched";
+          const behind = +(await repo.read(["rev-list", "--count", `refs/heads/${ff.name}..${ff.upstreamRef}`])).trim();
+          if (!behind) return `Fetched · ${ff.name} is up to date`;
+          const r = ff.head
+            ? await repo.run(["merge", "--ff-only", "--autostash", ff.upstreamRef])
+            : await repo.run(["fetch", ".", `${ff.upstreamRef}:refs/heads/${ff.name}`]);
+          if (r.code === 0) return `Fast-forwarded ${ff.name} by ${behind} commit${behind === 1 ? "" : "s"}`;
+          if (/non-fast-forward|Not possible to fast-forward|diverg/i.test(r.stderr)) return { text: `Fetched · ${ff.name} has diverged from ${ff.upstream}, not fast-forwarded`, level: "warning" };
+          throw new G.GitError(r, [ff.head ? "merge" : "fetch"]);
+        });
+        return true;
+      }
       case "u":
         if (!b || !local) return true;
         this.prompt(`Upstream for ${b.name}`, b.upstream ?? `origin/${b.name}`, (up, cx) => {

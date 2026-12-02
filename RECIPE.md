@@ -109,6 +109,7 @@ diff text size is the terminal font size minus 1, clamped to 10–16px.
   - Conflicts: `o`/`t`/`b`/`B` keep ours, theirs or both, `space` + `enter`
     keep picked lines, `O`/`T` resolve the whole file, `z` undo.
   - Branches: check out, rebase onto, new, rename, delete local or remote, set upstream,
+    `f` fetches and fast-forwards the selected local branch from its upstream,
     `enter` browses a branch's commits.
   - Commits: reword, drop, edit, squash/fixup into below, amend staged into
     the commit, change author, `ctrl-j/k` move, `i` interactive rebase plan,

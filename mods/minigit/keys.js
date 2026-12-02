@@ -19,7 +19,7 @@ export const KEYS = {
   ],
   branches: [
     ["space", "check out", true], ["enter", "browse commits", true], ["r", "rebase onto", true], ["n", "new branch", true],
-    ["R", "rename", true], ["d", "delete local", true], ["D", "delete remote", true], ["u", "set upstream"], ["[ ]", "local / remotes", true],
+    ["R", "rename", true], ["d", "delete local", true], ["D", "delete remote", true], ["u", "set upstream"], ["f", "fetch + fast-forward", true], ["[ ]", "local / remotes", true],
   ],
   commits: [
     ["enter", "files / build patch", true], ["r", "reword", true], ["R", "reword in editor"], ["d", "drop", true],

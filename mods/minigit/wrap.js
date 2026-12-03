@@ -6,11 +6,12 @@
 //   - paragraphs: consecutive non-blank lines, reflowed together;
 //   - list items (`- `, `* `, `+ `, `1. `, `1) `): reflowed with a hanging indent;
 //   - kept as they are: blank lines, `#` comment lines, indented lines (code) that don't
-//     continue a list item, and a group of trailers (`Signed-off-by: …`, every line `Token: …`).
+//     continue a list item, and any line that starts with a word and a colon
+//     (`Tag: …`, `Signed-off-by: …`); such a line also ends the paragraph above it.
 // Reflowing only changes whitespace, so a cursor maps across by counting non-blank characters.
 
 const LIST = /^\s*(?:[-*+]|\d+[.)])\s+/;
-const TRAILER = /^[A-Za-z][\w-]*: \S/;
+const TAG = /^[^\s:]+:(\s|$)/; // `Tag: …`, not `https://…`
 const WS = /\s/;
 
 function blocks(lines) {
@@ -21,13 +22,13 @@ function blocks(lines) {
     if (!l.trim() || l.startsWith("#")) { out.push({ keep: true, start: i, end: ++i }); continue; }
     let group = i;
     while (group < lines.length && lines[group].trim() && !lines[group].startsWith("#")) group++;
-    if (lines.slice(i, group).every((x) => TRAILER.test(x))) { out.push({ keep: true, start: i, end: group }); i = group; continue; }
+    if (TAG.test(l)) { out.push({ keep: true, start: i, end: ++i }); continue; }
     const marker = LIST.exec(l);
     if (!marker && WS.test(l[0])) { out.push({ keep: true, start: i, end: ++i }); continue; }
     let k = i + 1;
     // A list item takes following lines indented up to its text (deeper is code); a plain paragraph stops at any indent.
     const depth = (x) => x.length - x.trimStart().length;
-    while (k < group && !LIST.test(lines[k]) && depth(lines[k]) <= (marker ? marker[0].length : 0)) k++;
+    while (k < group && !LIST.test(lines[k]) && !TAG.test(lines[k]) && depth(lines[k]) <= (marker ? marker[0].length : 0)) k++;
     out.push({ keep: false, start: i, end: k, prefix: marker ? marker[0] : "", hang: marker ? " ".repeat(marker[0].length) : "" });
     i = k;
   }

@@ -2343,13 +2343,24 @@ export default class Minigit extends View {
       .child(body);
   }
 
+  // The commit modal's footer hint, shortened (or left out) so the buttons always fit.
+  textHint(m) {
+    const inner = Math.min(620, this.size ? this.size.width - 32 : 600) - 32;
+    const controls = 90 + (m.editor ? 118 : 0) + 72 + 84 + 8 * (m.editor ? 4 : 3); // wrap field, buttons, gaps
+    const room = inner - controls;
+    const submit = `ctrl-enter ${(m.submitLabel ?? "save").toLowerCase()}`;
+    if (room >= 200) return `${submit}${m.editor ? " · ctrl-o open in editor" : ""} · first line is the summary`;
+    if (room >= 110) return submit;
+    return "";
+  }
+
   modalLayer(t) {
     const m = this.modal;
     const box = v_flex().id("mg-modal").w(m.kind === "text" ? 620 : 480).max_w(this.size ? this.size.width - 32 : 600).max_h(this.size ? this.size.height - 40 : 600)
       .p(16).gap(10).rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_lg()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(h_flex().items_center().child(div().flex_1().text_size(14).font_semibold().truncate().child(m.title)).child(div().text_size(11).text_color(t.dim).child("esc")));
-    const button = (id, label, primary, onClick) => h_flex().id(id).h(28).px(12).items_center().rounded(7).text_size(12).cursor_pointer()
+    const button = (id, label, primary, onClick) => h_flex().id(id).h(28).flex_none().px(12).items_center().rounded(7).text_size(12).cursor_pointer()
       .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground).border_1().border_color(primary ? t.solid : t.input)
       .hover((s) => s.opacity(0.88)).on_click((_e, cx) => { onClick(cx); cx.notify(); }).child(label);
     let content;
@@ -2358,7 +2369,7 @@ export default class Minigit extends View {
       h_flex().justify_end().gap(8).child(button("mg-cancel", "Cancel", false, () => this.closeModal())).child(button("mg-ok", "OK", true, (cx) => m.submit(cx)))];
     } else if (m.kind === "text") {
       content = [div().h(200).rounded(8).border_1().border_color(t.accent).bg(t.background).p(8).overflow_hidden().font_family(this.mono()).text_size(13).child(Textarea.new(m.state).size_full()),
-      h_flex().gap(8).items_center().child(div().flex_1().text_size(11).text_color(t.dim).child(`ctrl-enter ${(m.submitLabel ?? "save").toLowerCase()}${m.editor ? " · ctrl-o open in editor" : ""} · first line is the summary`))
+      h_flex().gap(8).items_center().child(div().flex_1().min_w(0).overflow_hidden().text_size(11).text_color(t.dim).child(this.textHint(m)))
         .child(h_flex().gap(6).items_center().flex_none().text_size(11).text_color(t.dim).child("wrap")
           .child(Input.new(m.wrap).w(52).h(28).px(6).rounded(7).border_1().border_color(t.input).bg(t.background).font_family(this.mono()).text_size(12)))
         .when(!!m.editor, (e) => e.child(button("mg-editor", "Open in editor", false, (cx) => { const v = m.state.value(); this.closeModal(); m.editor(v, cx); })))

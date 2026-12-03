@@ -177,6 +177,12 @@ diff text size is the terminal font size minus 1, clamped to 10–16px.
     "size": { "px": 560 }, "min": 340, "max": 1200, "hidden": true }
   ```
 
+  If the dock would sit between the work area and a fixed-width sidebar
+  (a sidebar on the right), wrap the work area and the dock in their own
+  `row` instead of putting the dock straight into the root row. Otherwise,
+  dragging the border between the dock and the sidebar resizes the dock and
+  shrinks the work area, so the dock's left edge moves instead of its right edge.
+
 ## Watch out
 
 - **Trusted code.** It runs `git`, `env` and `sh` on whichever machine the

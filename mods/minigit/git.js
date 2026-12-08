@@ -204,6 +204,44 @@ export async function loadStatus(repo) {
   return st;
 }
 
+// `--numstat -z`: "added\tdeleted\tpath\0", or "added\tdeleted\t\0src\0dst\0" for a pair
+// (as `diff --no-index /dev/null <file>` prints); binary files give "-\t-".
+function parseNumstat(out, into) {
+  const recs = out.split("\0");
+  for (let i = 0; i < recs.length; i++) {
+    const m = /^(-|\d+)\t(-|\d+)\t(.*)$/s.exec(recs[i]);
+    if (!m) continue;
+    let path = m[3];
+    if (!path) { path = recs[i + 2]; i += 2; }
+    if (!path) continue;
+    const prev = into.get(path) ?? { add: 0, del: 0, binary: false };
+    if (m[1] === "-") prev.binary = true;
+    else { prev.add += +m[1]; prev.del += +m[2]; }
+    into.set(path, prev);
+  }
+}
+
+const UNTRACKED_STAT_LIMIT = 200;
+
+/** Lines added and deleted per changed file, working tree against HEAD: Map path → {add, del, binary}.
+ *  Untracked files count as all-added (the first UNTRACKED_STAT_LIMIT of them). */
+export async function loadDiffStats(repo, status) {
+  const stats = new Map();
+  const flags = ["--numstat", "-z", "--no-renames", "--no-ext-diff"];
+  const untracked = status.files.filter((f) => f.untracked).slice(0, UNTRACKED_STAT_LIMIT).map((f) => f.path);
+  const jobs = status.oid
+    ? [repo.read(["diff", ...flags, "HEAD", "--"])]
+    // Unborn branch: no HEAD to diff against, so index vs empty tree plus worktree vs index.
+    : [repo.read(["diff", ...flags, "--cached", "--"]), repo.read(["diff", ...flags, "--"])];
+  if (untracked.length) {
+    // `diff --no-index` exits 1 when files differ; each call prints its own record.
+    jobs.push(exec("sh", ["-c", 'for f; do git -c core.quotePath=false diff --no-index --numstat -z -- /dev/null "$f"; done; exit 0', "-", ...untracked],
+      { cwd: repo.root, on: repo.on }).then((r) => r.stdout));
+  }
+  for (const out of await Promise.all(jobs.map((j) => j.catch(() => "")))) parseNumstat(out, stats);
+  return stats;
+}
+
 // What's going on in .git: a rebase (and how far), a merge, a cherry-pick.
 export async function loadState(repo) {
   const [mHead, aHead, merge, pick, revert] = await Promise.all([
@@ -324,6 +362,13 @@ export async function commitFiles(repo, sha) {
   const p = out.split("\0"), files = [];
   for (let i = 0; i + 1 < p.length; i += 2) if (p[i]) files.push({ status: p[i], path: p[i + 1] });
   return files;
+}
+
+/** Lines added and deleted per file in a commit (against its first parent): Map path → {add, del, binary}. */
+export async function commitStats(repo, sha) {
+  const stats = new Map();
+  parseNumstat(await repo.read(["diff-tree", "--root", "--no-commit-id", "-r", "-m", "--first-parent", "-z", "--numstat", "--no-renames", "--no-ext-diff", sha]), stats);
+  return stats;
 }
 
 // The diff minigit shows and builds patches from, for one file of a commit.

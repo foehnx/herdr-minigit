@@ -253,7 +253,7 @@ export default class Minigit extends View {
     cx.spawn(async (cx) => {
       try {
         const [status, branches, stashes, state] = await Promise.all([
-          G.loadStatus(repo),
+          G.loadStatus(repo).then(async (st) => { st.stats = await G.loadDiffStats(repo, st).catch(() => new Map()); return st; }),
           G.loadBranches(repo, branchTab === "remote"),
           G.loadStashes(repo),
           G.loadState(repo),
@@ -339,10 +339,10 @@ export default class Minigit extends View {
     const repo = this.repo, token = ++this.cfilesToken;
     cx.spawn(async (cx) => {
       try {
-        const files = await G.commitFiles(repo, sha);
+        const [files, stats] = await Promise.all([G.commitFiles(repo, sha), G.commitStats(repo, sha).catch(() => new Map())]);
         if (this.closed || repo !== this.repo || token !== this.cfilesToken) return;
         const collapsed = new Set();
-        this.cfiles = { sha, short, subject, files, collapsed, tree: buildFileTree(files, collapsed) };
+        this.cfiles = { sha, short, subject, files, stats, collapsed, tree: buildFileTree(files, collapsed) };
         this.cursor.cfiles = 0;
         this.updateMain(cx);
       } catch (e) { this.say(errText(e), "error"); }
@@ -2092,6 +2092,22 @@ export default class Minigit extends View {
       .on_click((e, cx) => { onClick(e, cx); this.handle.focus(); this.updateMain(cx); cx.notify(); });
   }
 
+  // "+added -deleted" summed over `files` (a file, or every file under a folder), looked up in `stats` (path → {add, del, binary}).
+  diffStat(files, stats, t) {
+    let add = 0, del = 0, binary = false, any = false;
+    for (const f of files) {
+      const s = stats?.get(f.path);
+      if (!s) continue;
+      any = true; add += s.add; del += s.del; binary ||= s.binary;
+    }
+    const el = h_flex().flex_none().gap(4).font_family(this.mono()).text_size(11);
+    if (!any) return el;
+    if (!add && !del) return el.child(div().text_color(t.dim).child(binary ? "bin" : ""));
+    return el
+      .when(add > 0, (e) => e.child(div().text_color(t.ansi2).child(`+${add}`)))
+      .when(del > 0, (e) => e.child(div().text_color(t.ansi1).child(`-${del}`)));
+  }
+
   rows(name, t) {
     const active = this.panel === name && !this.mode, empty = (text) => [div().px(10).py(4).text_color(t.dim).child(text)];
     const pick = (key, i, e, cx, enter) => { this.panel = name; this.cursor[key] = i; if (this.mode) this.exitMode(cx); if (e.click_count === 2 && enter) enter(cx); };
@@ -2108,7 +2124,8 @@ export default class Minigit extends View {
           .child(div().w(22).flex_none().font_family(this.mono()).text_size(11.5).child(h_flex()
             .child(div().text_color(t.ansi2).child(x)).child(div().text_color(t.ansi1).child(y))
             .when(n.dir, (e) => e.child(div().text_color(t.dim).child(this.collapsed.has(n.path) ? "▸" : "▾")))))
-          .child(div().flex_1().min_w(0).truncate().text_color(nameColor).child(n.name + (n.dir ? "/" : "")));
+          .child(div().flex_1().min_w(0).truncate().text_color(nameColor).child(n.name + (n.dir ? "/" : "")))
+          .child(this.diffStat(files, this.status?.stats, t));
       });
     }
     if (name === "branches") {
@@ -2146,7 +2163,8 @@ export default class Minigit extends View {
               .child(n.dir
                 ? div().w(14).flex_none().font_family(this.mono()).text_size(11.5).text_color(t.dim).child(c.collapsed.has(n.path) ? "▸" : "▾")
                 : div().w(14).flex_none().font_family(this.mono()).text_size(11.5).text_color(n.file.status === "A" ? t.ansi2 : n.file.status === "D" ? t.ansi1 : t.blocked).child(n.file.status))
-              .child(div().flex_1().min_w(0).truncate().child(n.name + (n.dir ? "/" : ""))))
+              .child(div().flex_1().min_w(0).truncate().child(n.name + (n.dir ? "/" : "")))
+              .child(this.diffStat(n.dir ? n.files : [n.file], c.stats, t)))
             : empty("No file changes")),
         ];
       }
